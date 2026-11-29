@@ -32,6 +32,8 @@ jobs:
           java-version: '17'
       - name: Android SDK
         uses: android-actions/setup-android@v4
+      - name: Install uv required by native/image_scopes CMake
+        uses: astral-sh/setup-uv@v7
       - name: Install exact NDK and CMake used by RAWR
         run: |
           sdkmanager --install "ndk;29.0.14206865" "cmake;3.31.6"
