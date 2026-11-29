@@ -151,8 +151,14 @@ bool FrameSubmitCoordinator::submitMetadata(const rawrcam::metadata::FrameMetada
         metadata.cameraContext->cameraContextGeneration != config_.generation) {
         return false;
     }
-    if (metadata.cameraContext->geometry.rawBufferWidth != config_.rawWidth ||
-        metadata.cameraContext->geometry.rawBufferHeight != config_.rawHeight ||
+    const bool compactIsz5Frame = config_.isz5CompactPreview &&
+        metadata.cameraContext->cameraId == "5" && metadata.cameraContext->lensId == "T5ISZ" &&
+        metadata.cameraContext->geometry.rawBufferWidth == 8192u &&
+        metadata.cameraContext->geometry.rawBufferHeight == 6144u &&
+        config_.rawWidth == 4096u && config_.rawHeight == 3072u;
+    if ((!compactIsz5Frame &&
+         (metadata.cameraContext->geometry.rawBufferWidth != config_.rawWidth ||
+          metadata.cameraContext->geometry.rawBufferHeight != config_.rawHeight)) ||
         metadata.cameraContext->rawPreviewCfa != config_.cfa) {
         return false;
     }
@@ -363,6 +369,21 @@ std::optional<FrameSubmitCoordinator::AcquiredSubmit> FrameSubmitCoordinator::ac
 rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitParams& params, uint32_t slotIndex) {
     const auto format = rawrcam::imaging::rawPixelFormatOf(params.lease->image());
     const bool raw10 = format == rawrcam::geometry::RawPixelFormat::Raw10;
+    if (config_.isz5CompactPreview) {
+        // Materialize the first contiguous quarter as an honest 4096x3072 image
+        // using the GPU buffer-copy path. Do not reinterpret it as 8192 Bayer.
+        if (raw10 || !format || *format != rawrcam::geometry::RawPixelFormat::Raw16)
+            throw std::runtime_error("X14U_ISZ5_COMPACT expected RAW16 frame");
+        const auto& camera = resources_.importer()->importRaw16Buffer(params.ahb, 8192u, 6144u);
+        auto& raw = cpuUpload_.gpuCopy(slotIndex, camera, true);
+        if (!isz5CompactLogged_) {
+            isz5CompactLogged_ = true;
+            lifecyclePort_.postDiagnostic("X14U_ISZ5_COMPACT_COPY source=8192x6144 "
+                                          "bufferRowLength=4096 dest=4096x3072 "
+                                          "path=GPU_COPY preview_only=1");
+        }
+        return raw;
+    }
     // A block-CFA lens skips the zero-copy image import: consumers must read
     // the remosaiced copy, never the camera's block mosaic.
     if (!raw10 && !cpuIngressRequired() && !raw16ImageImportLatched_.load(std::memory_order_relaxed) &&
