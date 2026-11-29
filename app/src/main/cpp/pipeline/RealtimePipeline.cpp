@@ -136,10 +136,26 @@ void RealtimePipeline::shutdown() noexcept {
     frameSlots_.destroy();
 }
 bool RealtimePipeline::configureCamera(uint64_t generation, const metadata::CameraContextMetadata& metadata) {
-    return configureGeometry(generation, metadata.geometry.rawBufferWidth, metadata.geometry.rawBufferHeight,
-                             metadata.rawPreviewCfa, metadata.cfaBlock, metadata.cfaLiveQuality,
-                             metadata.baselineBlackLevelPhysicalRggb,
-                             metadata.baselineWhiteLevel, metadata.geometry.sensorOrientationDegrees);
+    // X14U T5ISZ experimental PREVIEW: physical RAW reader is 8192x6144 but
+    // the vendor puts a tightly-packed 4096x3072 frame in its first quarter.
+    // Do not report this as full-resolution Bayer or use for production DNG.
+    const bool compactIsz5 = metadata.cameraId == "5" && metadata.lensId == "T5ISZ" &&
+                             metadata.geometry.rawBufferWidth == 8192u &&
+                             metadata.geometry.rawBufferHeight == 6144u &&
+                             metadata.cfaBlock == 1u &&
+                             metadata.rawFormat == geometry::RawPixelFormat::Raw16;
+    const uint32_t width = compactIsz5 ? 4096u : metadata.geometry.rawBufferWidth;
+    const uint32_t height = compactIsz5 ? 3072u : metadata.geometry.rawBufferHeight;
+    const bool success = configureGeometry(generation, width, height,
+                                           metadata.rawPreviewCfa, metadata.cfaBlock, metadata.cfaLiveQuality,
+                                           metadata.baselineBlackLevelPhysicalRggb,
+                                           metadata.baselineWhiteLevel, metadata.geometry.sensorOrientationDegrees);
+    if (success && compactIsz5) {
+        realtime_.setIsz5CompactPreview(true);
+        emit("X14U_ISZ5_VIRTUAL_GEOMETRY source=8192x6144 virtual=4096x3072 "
+             "layout=linear_first_quarter experiment=preview_only fullres=NOT_PROVEN");
+    }
+    return success;
 }
 void RealtimePipeline::emit(const std::string& line) const {
     if (diagnostic_) diagnostic_(line);
