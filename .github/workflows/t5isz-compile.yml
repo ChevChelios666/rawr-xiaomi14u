@@ -8,6 +8,12 @@ on:
       - 'app/src/main/cpp/**'
       - '.github/workflows/t5isz-compile.yml'
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/src/main/cpp/**'
+      - '.github/workflows/t5isz-compile.yml'
 
 permissions:
   contents: read
