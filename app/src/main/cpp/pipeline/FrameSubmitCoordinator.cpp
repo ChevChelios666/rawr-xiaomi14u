@@ -372,7 +372,7 @@ rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitPara
     if (config_.isz5CompactPreview) {
         // Materialize the first contiguous quarter as an honest 4096x3072 image
         // using the GPU buffer-copy path. Do not reinterpret it as 8192 Bayer.
-        if (raw10 || !format || *format != rawrcam::geometry::RawPixelFormat::Raw16)
+        if (format != rawrcam::geometry::RawPixelFormat::Raw16)
             throw std::runtime_error("X14U_ISZ5_COMPACT expected RAW16 frame");
         const auto& camera = resources_.importer()->importRaw16Buffer(params.ahb, 8192u, 6144u);
         auto& raw = cpuUpload_.gpuCopy(slotIndex, camera, true);
