@@ -348,19 +348,34 @@ std::string RawCpuUploadPool::takeRaw10ParityReport(uint32_t slotIndex) {
     return out.str();
 }
 
-rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex, const rawrcam::vulkan::ImportedRaw& camera) {
+rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex,
+                                                        const rawrcam::vulkan::ImportedRaw& camera,
+                                                        bool compactIsz5) {
     if (!device_ || slotIndex >= slots_.size() || !width_ || !height_)
         throw std::runtime_error("RAW GPU copy: pool not configured");
     if (!camera.gpuUnpack || !camera.importBufferAvailable || !camera.importBuffer)
         throw std::runtime_error("RAW GPU copy: camera buffer not imported");
-    if (camera.desc.width != width_ || camera.desc.height != height_)
+    if (compactIsz5) {
+        if (width_ != 4096u || height_ != 3072u ||
+            camera.desc.width != 8192u || camera.desc.height != 6144u ||
+            camera.rowStrideBytes < 8192u) {
+            throw std::runtime_error("X14U ISZ5 compact: unexpected source/destination geometry");
+        }
+    } else if (camera.desc.width != width_ || camera.desc.height != height_) {
         throw std::runtime_error("RAW GPU copy: frame dimensions do not match configured RAW geometry");
+    }
     Slot& slot = slots_[slotIndex];
     allocateImage(slot);
     auto& raw = slot.gpuRaw;
     raw = {};
     raw.ahb = camera.ahb;
     raw.desc = camera.desc;
+    if (compactIsz5) {
+        // The vendor packs a 4096x3072 mosaic linearly in the first quarter
+        // of the large allocation. Build a small owned R16 image for preview.
+        raw.desc.width = width_;
+        raw.desc.height = height_;
+    }
     raw.image = slot.image.image;
     raw.memory = slot.image.memory;
     raw.view = slot.image.view;
@@ -368,7 +383,7 @@ rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex, cons
     raw.importBufferAvailable = false;
     raw.importBufferAttempted = true;
     raw.gpuUnpack = true;
-    raw.rowStrideBytes = camera.rowStrideBytes;
+    raw.rowStrideBytes = compactIsz5 ? (width_ * sizeof(uint16_t)) : camera.rowStrideBytes;
     raw.unpackSource = camera.importBuffer;
     raw.unpackSlot = slotIndex;
     applyRemosaic(raw, false);
