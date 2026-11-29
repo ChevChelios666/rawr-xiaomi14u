@@ -1,0 +1,54 @@
+# 00 START HERE — Xiaomi 14 Ultra Camera Lab / RAWR T5ISZ (5× ISZ)
+
+**Updated:** 2026-11-29. **Project:** Xiaomi 14 Ultra (aurora, Global HyperOS), Camera ID5.  
+**Current branch:** `lab/t5isz-compact-preview-20261129`  
+**Draft PR:** https://github.com/ChevChelios666/rawr-xiaomi14u/pull/1  
+**Status:** Experimental preview patch authored; **NOT compiled into a verified APK**; no new phone test yet. Do not merge into `main`.
+
+This is the **single continuation point** for the RAWR 5× ISZ effort. The source branch and this file are separate from working RAWR lenses, GalleryFix, DCG4 and stock camera.
+
+## Goal
+
+Implement a correct **5× ISZ preview** from the anomalous compact RAW payload without claiming false 50MP Bayer. After preview works, handle DNG separately with valid CFA/metadata. Do not repeat known-failed FullRes 5× tests.
+
+## Confirmed by device logs/pixels
+
+- **ModeCam ISZ5 batch (2026-11-28):** ID5 + `xiaomi.remosaic.enabled=byte(1)` + RAW request 8192×6144. `current_mode` switched 1→16; measured **~1.98× central FoV crop**. Actual image samples / saved DNG = **4096×3072 (~12.6MP)**, packed in the first quarter of a nominal RAW50-sized buffer. **Not real full-resolution Bayer.**
+- **ModeCam FullRes five-case batch:** variants B/C/E (remosaic / quadcfa / opmode 0x900D) did not produce complete 8192×6144 Bayer. Changing companion to YUV crashed Qualcomm camera provider (`SIGSEGV` in Preview_0); do not repeat unchanged.
+- **RAWR diagnostics** `RAWR_diagnostics_20261128_160923.zip`: T5ISZ profile opened Camera ID5; RAW16 reader 8192×6144 and request `xiaomi.remosaic.enabled=1` present. GPU AHB direct preview had a **zero-valued central 64×64 sample**. **RAWR `current_mode=16` and its actual AHB packed layout remain unverified**: there is no independent full buffer dump in this archive.
+- A **synthetic offline test** validates the expected linear first-quarter mapping 8192×6144 → 4096×3072 pixel-exactly. This is *not* device proof.
+
+## Experimental code
+
+Draft PR #1 modifies only five realtime camera C++ files: `RealtimePipeline`, `FrameSubmitCoordinator` and `RawCpuUploadPool` (headers/sources). Intended path:
+
+1. **Guard** exact `cameraId="5"`, `lensId="T5ISZ"`, RAW16 8192×6144, CFA block 1.
+2. Set virtual preview dimensions to **4096×3072**, leave physical reader at 8192×6144.
+3. Copy presumed first-quarter linear packed RAW16 samples through GPU-owned R16 texture, rather than sampling zero-filled nominal full-size image.
+4. Do **not** claim this fixes DNG/capture/50MP, colors, autofocus or ISZ validity; they require on-device verification.
+
+**Branch only.** Working lenses, production `main`, GalleryFix and previous APK are not modified by this PR.
+
+## Latest CI status (2026-11-29)
+
+GitHub Actions run **46273121075** = **FAILED** at `:app:testDebugUnitTest`: 566 tests executed, 82 failed. Failures overwhelmingly show `MavenArtifactFetcher.java:129` with `HttpURLConnection.java:2059` (test dependency download/Robolectric environment). Kotlin and Java compile tasks completed. **This is not a verified native NDK build or a valid APK.** Do not install an unverified artifact. Do not treat an environmental test failure as proof that the new C++ code fails or succeeds.
+
+## Next steps (one at a time)
+
+- [ ] **P0 — Make build verifiable.** Audit CI native compile/NDK; resolve or isolate dependency-download failure without marking tests green artificially. Produce a debug APK only after a clean actual assemble/build. Keep a known-good APK and rollback path.
+- [ ] **P1 — Guard and log real RAW AHB layout.** Confirm actual pixel occupancy/stride/format in RAWR (the ModeCam layout is currently only a transferable hypothesis). Do not assume `current_mode=16` from key-application logs.
+- [ ] **P2 — ONE controlled RAWR test** with baseline 5× versus T5ISZ and automatic log collection: GPU center/nonzero occupancy, independent sensor mode, FoV crop, AF, CFA/colors, crash state. No repetitive manual test matrix.
+- [ ] **P3 — If preview passes:** implement explicit 4096×3072 DNG metadata/content path and validate with pixels before presenting as useful ISZ photo.
+
+## Safety / development conventions
+
+- No root, unlock, system/vendor patch, or changes to original working lenses.
+- Keep `current_mode`, session opmode, `EnableInsensorZoom`, request vendor key and stream use case conceptually separate.
+- Reader construction or a DNG filename **never** constitutes proof of valid FullRes Bayer.
+- Stop after HAL crash; preserve diagnostic ZIP, do not immediately retest.
+- All future commits should be made in a separate experiment branch, reviewed, and only merged after on-device PASS.
+
+## Resume in another chat
+
+> Продовжуємо **X14U T5ISZ** з `START_HERE_T5ISZ.md` в GitHub (branch `lab/t5isz-compact-preview-20261129`, draft PR #1). Перший крок — CI native build audit (run 46273121075, Robolectric fetch issue), після нього одна серія тестів, без чіпання робочого RAWR.
+
