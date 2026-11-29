@@ -54,7 +54,9 @@ class RawCpuUploadPool final {
     // Routes a RAW16 camera buffer import (RawAhbImporter::importRaw16Buffer)
     // to the slot's owned image through a GPU buffer-to-image copy. Same
     // retirement contract as upload().
-    rawrcam::vulkan::ImportedRaw& gpuCopy(uint32_t slotIndex, const rawrcam::vulkan::ImportedRaw& camera);
+    rawrcam::vulkan::ImportedRaw& gpuCopy(uint32_t slotIndex,
+                                           const rawrcam::vulkan::ImportedRaw& camera,
+                                           bool compactIsz5 = false);
     // Debug-only GPU/CPU parity check for the RAW10 unpack. arm() CPU-locks the
     // camera frame and keeps sample rows; the next gpuUnpack of that slot
     // records GPU readbacks; once the slot comes round again (retired),
