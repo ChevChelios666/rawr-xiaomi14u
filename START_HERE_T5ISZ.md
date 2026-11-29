@@ -31,7 +31,13 @@ Draft PR #1 modifies only five realtime camera C++ files: `RealtimePipeline`, `F
 
 ## Latest CI status (2026-11-29)
 
-GitHub Actions run **46273121075** = **FAILED** at `:app:testDebugUnitTest`: 566 tests executed, 82 failed. Failures overwhelmingly show `MavenArtifactFetcher.java:129` with `HttpURLConnection.java:2059` (test dependency download/Robolectric environment). Kotlin and Java compile tasks completed. **This is not a verified native NDK build or a valid APK.** Do not install an unverified artifact. Do not treat an environmental test failure as proof that the new C++ code fails or succeeds.
+**BUILD VERIFIED:** Both checks on PR merge commit `cddbe569750a01f2c6dd6eb7dba29518931497cf` succeeded:
+- Run [46281140358](https://github.com/ChevChelios666/rawr-xiaomi14u/actions/runs/46281140358): `:app:testDebugUnitTest` green, `configureCMakeDebug[arm64-v8a]`, `buildCMakeDebug[arm64-v8a]`, `mergeDebugNativeLibs`, `packageDebug`, and `assembleDebug` green.
+- Run [46281140316](https://github.com/ChevChelios666/rawr-xiaomi14u/actions/runs/46281140316): standalone assemble green; Android APK uploaded.
+- APK from separate CI artifact ID `15317673989`: `app-debug.apk`, SHA256 `34e02ad20c85212693092874a1fddf22673b1be8e98117e70ae12f1a2cc29b2e`. Package `com.rawr.camera.x14u`, APK Signature Scheme v2 block present and native `X14U_ISZ5_VIRTUAL_GEOMETRY`/`X14U_ISZ5_COMPACT_COPY` markers in librawrcam_native.so.
+- **Important:** Two earlier CI attempts had test failures due to Robolectric Maven download IO, not proven C++ failure. Current run is green. On-device preview, AF, Bayer/CFA, AHB compact mapping and DNG are **UNVERIFIED**.
+
+**Next phone test:** one controlled 5× baseline vs T5ISZ in the separate `com.rawr.camera.x14u` APK, with automated logcat and `run-as` private diagnostic collection. Do not shoot a DNG yet; this patch is preview-only. `T5ISZ` profile needs to exist in this separate lab app (settings do not transfer automatically). Maintain a backup of any previously installed x14u lab APK; never uninstall or clear data.
 
 ## Next steps (one at a time)
 
