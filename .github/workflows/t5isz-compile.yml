@@ -1,0 +1,56 @@
+name: T5ISZ experimental compile
+
+on:
+  push:
+    branches:
+      - lab/t5isz-compact-preview-20261129
+    paths:
+      - 'app/src/main/cpp/**'
+      - '.github/workflows/t5isz-compile.yml'
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/src/main/cpp/**'
+      - '.github/workflows/t5isz-compile.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout experimental branch
+        uses: actions/checkout@v4
+      - name: Verify ModeCam-derived compact layout on synthetic host samples
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp tests/native/t5isz_packed_layout_test.cpp -o /tmp/t5isz-layout-test
+          /tmp/t5isz-layout-test
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+      - name: Install uv required by native/image_scopes CMake
+        uses: astral-sh/setup-uv@v7
+      - name: Install exact NDK and CMake used by RAWR
+        run: |
+          sdkmanager --install "ndk;29.0.14206865" "cmake;3.31.6"
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Compile debug APK (independent of Robolectric network)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --stacktrace --console=plain
+      - name: Keep debug APK if compiled
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: t5isz-experimental-debug
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7

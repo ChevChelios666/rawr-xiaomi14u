@@ -310,6 +310,7 @@ void RawAhbImporter::ensureBufferImport(AHardwareBuffer* ahb) noexcept {
         entry.objects.append(std::move(objects));
         entry.bufferReference = AhbReference(ahb);
         r.importBuffer = buffer;
+        r.importBufferBytes = hp.allocationSize;
         r.importBufferStridePixels = desc.stride;
         r.importBufferAvailable = true;
         std::ostringstream ok;

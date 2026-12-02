@@ -260,6 +260,10 @@ bool SessionEngine::setVideoSurface(JNIEnv* env, jobject surfaceObj, uint32_t wi
             return true;
         }
         if (!vulkanContext_.device()) return false;
+        if (realtime_.coordinator().isz5CompactPreview()) {
+            appendDiagnostic("X14U_ISZ5_VIDEO_REJECTED reason=preview_only");
+            return false;
+        }
         look_.suppressForVideo(true);
         realtime_.coordinator().resetVideoCounters();
         videoIngressDrops_.store(0, std::memory_order_relaxed);

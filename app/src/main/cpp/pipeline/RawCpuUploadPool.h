@@ -54,7 +54,9 @@ class RawCpuUploadPool final {
     // Routes a RAW16 camera buffer import (RawAhbImporter::importRaw16Buffer)
     // to the slot's owned image through a GPU buffer-to-image copy. Same
     // retirement contract as upload().
-    rawrcam::vulkan::ImportedRaw& gpuCopy(uint32_t slotIndex, const rawrcam::vulkan::ImportedRaw& camera);
+    rawrcam::vulkan::ImportedRaw& gpuCopy(uint32_t slotIndex,
+                                           const rawrcam::vulkan::ImportedRaw& camera,
+                                           bool compactIsz5 = false);
     // Debug-only GPU/CPU parity check for the RAW10 unpack. arm() CPU-locks the
     // camera frame and keeps sample rows; the next gpuUnpack of that slot
     // records GPU readbacks; once the slot comes round again (retired),
@@ -62,6 +64,13 @@ class RawCpuUploadPool final {
     bool raw10ParityIdle() const noexcept { return !parity_.armed; }
     void armRaw10Parity(uint32_t slotIndex, AImage* image, AHardwareBuffer* ahb, int acquireFenceFd);
     std::string takeRaw10ParityReport(uint32_t slotIndex);
+    // ModeCam-inspired CPU compact ingress when the existing reader permits it.
+    // nullptr means unavailable/inconclusive; a proven noncompact frame is rejected.
+    rawrcam::vulkan::ImportedRaw* tryIsz5Cpu(uint32_t slotIndex, AImage* image,
+                                          AHardwareBuffer* ahb, int acquireFenceFd, std::string& report);
+    // GPU samples are inspected only after retirement of their submitted fence.
+    std::string takeIsz5ProbeReport(uint32_t slotIndex);
+    bool isz5Rejected() const noexcept { return isz5Rejected_; }
 
    private:
     struct Slot {
@@ -71,6 +80,7 @@ class RawCpuUploadPool final {
         rawrcam::vulkan::OwnedImage image;
         rawrcam::vulkan::ImportedRaw raw;
         rawrcam::vulkan::ImportedRaw gpuRaw;
+        bool isz5ProbePending = false;
     };
     void allocateImage(Slot& slot);
     void allocateBuffer(Slot& slot);
@@ -94,6 +104,7 @@ class RawCpuUploadPool final {
         void* unpackedMapped = nullptr;
     } parity_;
     void releaseParity() noexcept;
+    bool isz5ProbeArmed_ = false, isz5ProbeDone_ = false, isz5Rejected_ = false;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     std::array<Slot, rawrcam::imaging::kRealtimeFramesInFlight> slots_{};

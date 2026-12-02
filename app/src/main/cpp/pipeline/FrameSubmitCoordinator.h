@@ -75,6 +75,7 @@ struct FrameSubmitConfiguration {
     uint32_t diagnosticMode = 0;
     bool experimentalZeroCopy = false;
     bool lensShadingCorrectionEnabled = false;
+    bool isz5CompactPreview = false;  // Only ID5+T5ISZ virtual 12.6 MP preview.
 };
 
 // Owns the runtime state machine after Camera2 RAW/metadata enter the app and
@@ -97,6 +98,8 @@ class FrameSubmitCoordinator final {
     // Destroy device-owned background still resources before VulkanContext.
     void shutdownDeviceResources() noexcept;
     void clearPairing() noexcept;
+    void setIsz5CompactPreview(bool enabled) noexcept { config_.isz5CompactPreview = enabled; }
+    bool isz5CompactPreview() const noexcept { return config_.isz5CompactPreview; }
 
     void setDisplayRotationDegrees(int value) noexcept { displayRotationDegrees_ = value; }
     void setPresentationPaused(bool value) noexcept { presentationPaused_ = value; }
@@ -326,6 +329,7 @@ class FrameSubmitCoordinator final {
     // Readers carry no GPU usage (demoted): a buffer-import failure is final.
     std::atomic<bool> cpuOnlyReader_{false};
     bool raw16GpuCopyLogged_ = false;
+    bool isz5CompactLogged_ = false;
     bool raw16GpuCopyDeferredLogged_ = false;
     bool raw10ParityEnabled_ = false;  // debug.rawr.raw10_parity
     uint32_t raw10ParityFrame_ = 0;
