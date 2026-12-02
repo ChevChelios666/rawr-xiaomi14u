@@ -109,10 +109,23 @@ ANativeWindow* SessionEngine::createRawInputWindow(uint64_t generation, uint32_t
                                                    rawrcam::geometry::RawPixelFormat format) {
     try {
         destroyRawInputInternal();
-        if (!realtime_.configured() || generation != realtime_.generation() || width != realtime_.rawWidth() ||
-            height != realtime_.rawHeight()) {
+        // The physical reader and the compact processing image have independent sizes.
+        const auto& context = lastCameraContext_;
+        const bool compactIsz5 = context &&
+            context->cameraContextGeneration == generation &&
+            context->cameraId == "5" && context->lensId == "T5ISZ" &&
+            context->rawFormat == rawrcam::geometry::RawPixelFormat::Raw16 &&
+            context->cfaBlock == 1u &&
+            context->geometry.rawBufferWidth == 8192u && context->geometry.rawBufferHeight == 6144u &&
+            format == rawrcam::geometry::RawPixelFormat::Raw16 &&
+            width == 8192u && height == 6144u &&
+            realtime_.rawWidth() == 4096u && realtime_.rawHeight() == 3072u;
+        if (!realtime_.configured() || generation != realtime_.generation() ||
+            (!compactIsz5 && (width != realtime_.rawWidth() || height != realtime_.rawHeight()))) {
             throw std::runtime_error("RAW input window geometry/generation mismatch");
         }
+        if (compactIsz5)
+            appendDiagnostic("X14U_ISZ5_READER_GEOMETRY_ACCEPTED reader=8192x6144 renderer=4096x3072 preview_only=1");
 
         if (!realtime_.importer()) {
             throw std::runtime_error("RAW AHB importer is unavailable");

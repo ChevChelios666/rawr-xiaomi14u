@@ -80,6 +80,10 @@ uint64_t SessionEngine::requestRawStillCapture(rawrcam::encoding::dng::DngCaptur
     const auto lockStart = std::chrono::steady_clock::now();
     std::unique_lock<std::mutex> lock(mu_);
     const auto lockAt = std::chrono::steady_clock::now();
+    if (realtime_.coordinator().isz5CompactPreview()) {
+        appendDiagnostic("X14U_ISZ5_CAPTURE_REJECTED reason=preview_only");
+        return 0;
+    }
     dngContext.autoKeyEv = appliedAutoKeyEv();
     if (dngContext.captureTone) {
         auto capturedTone = std::make_shared<tonemap::TonemapParams>(*dngContext.captureTone);
@@ -223,6 +227,10 @@ void SessionEngine::setPersistentEngineEnabled(bool enabled) {
     LOGI("PERSISTENT_ENGINE enabled=%s", enabled ? "true" : "false");
 }
 uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (realtime_.coordinator().isz5CompactPreview()) return 0;
+    }
     // Long exposure (shutter past the viewfinder cap): the ZSL ring holds only
     // viewfinder frames, so the merge takes a burst
     // of post-shutter frames at that shutter (full-size stills below on a
@@ -314,6 +322,10 @@ uint64_t SessionEngine::startPreparedMultiframeCapture(
     uint64_t requestId = 0;
     {
         std::lock_guard<std::mutex> lock(mu_);
+        if (realtime_.coordinator().isz5CompactPreview()) {
+            appendDiagnostic("X14U_ISZ5_CAPTURE_REJECTED reason=preview_only");
+            return 0;
+        }
         // Noise limit for the merge: the reference frame's noise model at
         // its render gain over the frames merged.
         auto tone = look_.toneParams();

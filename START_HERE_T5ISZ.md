@@ -58,3 +58,8 @@ Draft PR #1 modifies only five realtime camera C++ files: `RealtimePipeline`, `F
 
 > Продовжуємо **X14U T5ISZ** з `START_HERE_T5ISZ.md` в GitHub (branch `lab/t5isz-compact-preview-20261129`, draft PR #1). Перший крок — CI native build audit (run 46273121075, Robolectric fetch issue), після нього одна серія тестів, без чіпання робочого RAWR.
 
+
+
+## 2026-12-02 — V3 experiment (supersedes stale CI/resume instructions above)
+Device log from `RAWR_diagnostics_20261202_133158.zip`: T5ISZ activates virtual geometry but `SessionSurfaces.cpp` rejects physical/virtual size mismatch before camera opens. Preserve exact same profile for the next test; do not reinstall or re-import another configuration before CI passes.
+ModeCam original `Probe.java` (`packedSize`, `pattern`, `holdFrame`) recovered and inspected. V3 separates reader/renderer dimensions only for the existing exact guard, validates a ModeCam-like first-quarter layout using CPU when accessible or one sparse GPU readback after fence retirement. A GPU preview before readback is experimental, not proof. A nonzero sampled tail rejects subsequent compact preview. The heuristic CFA ratio is scene-dependent (quad2/mixed possible) and does NOT certify Bayer. Host tests use synthetic rows. Capture/video guarded while compact mode active. ModeCam's Java still-capture route differs from RAWR's NDK repeating still-template route; not silently changed in this iteration. Actual mode16, CFA, FoV, AF, GPU layout and DNG remain unverified. CI and phone testing pending; no merge to main.

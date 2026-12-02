@@ -66,6 +66,7 @@ struct ImportedRaw {
     // rows are 8160B, but sampled lines walk at 64B granularity). Lazily
     // populated by ensureBufferImport(); never throws.
     VkBuffer importBuffer = VK_NULL_HANDLE;
+    VkDeviceSize importBufferBytes = 0; // Bound Vulkan buffer size, for guarded experimental readback.
     uint32_t importBufferStridePixels = 0;
     bool importBufferAvailable = false;
     bool importBufferAttempted = false;

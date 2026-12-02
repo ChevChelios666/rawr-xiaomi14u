@@ -9,6 +9,7 @@
 #include <string>
 
 #include "imaging/Raw16CpuSnapshot.h"
+#include "imaging/Isz5PackedLayout.h"
 #include "imaging/RawPixelSource.h"
 #include "vulkan/Synchronization.h"
 
@@ -46,6 +47,8 @@ void RawCpuUploadPool::initialize(VkPhysicalDevice physical, VkDevice device, ui
 }
 
 void RawCpuUploadPool::configure(uint32_t width, uint32_t height) noexcept {
+    isz5ProbeArmed_ = isz5ProbeDone_ = isz5Rejected_ = false;
+    for (auto& slot : slots_) slot.isz5ProbePending = false;
     if (width == width_ && height == height_) return;
     destroy();
     width_ = width;
@@ -103,7 +106,7 @@ void RawCpuUploadPool::allocateBuffer(Slot& slot) {
         VkBufferCreateInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = bytes;
-        bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         vkCheck(vkCreateBuffer(device_, &bi, nullptr, &slot.buffer), "RAW CPU upload buffer");
         VkMemoryRequirements req{};
@@ -169,6 +172,90 @@ rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::upload(uint32_t slotIndex, AImag
     // Consumers must read the remosaiced image, never the uploaded block mosaic.
     slot.raw.importBufferAvailable = slot.raw.remosaicker == nullptr;
     return slot.raw;
+}
+
+namespace {
+std::string isz5EvidenceLine(const rawrcam::imaging::isz5::Evidence& e, const char* path) {
+    std::ostringstream out;
+    out << "X14U_ISZ5_LAYOUT_EVIDENCE path=" << path
+        << " verdict=" << (e.rejected ? "noncompact" : e.plausible ? "compact_candidate" : "empty_or_dark")
+        << " liveMax=" << e.first << ',' << e.middle << ',' << e.last << " tailMax=" << e.tail
+        << " cfaHeuristic=" << e.cfa << " pair=" << e.pair << " phase=" << e.phase << " span=" << e.span
+        << " sampledRows=52 fullres=NOT_PROVEN preview_only=1";
+    return out.str();
+}
+} // namespace
+
+rawrcam::vulkan::ImportedRaw* RawCpuUploadPool::tryIsz5Cpu(uint32_t slotIndex, AImage* image,
+                                                        AHardwareBuffer* ahb, int acquireFenceFd,
+                                                        std::string& report) {
+    using namespace rawrcam::imaging::isz5;
+    if (!image || !ahb || slotIndex >= slots_.size() || width_ != 4096u || height_ != 3072u)
+        return nullptr;
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(ahb, &desc);
+    if (desc.width != kWidth || desc.height != kHeight || desc.stride != kWidth || desc.format != 0x20u ||
+        desc.layers != 1u)
+        throw std::runtime_error("X14U_ISZ5 unexpected physical AHB layout");
+    if (!(desc.usage & AHARDWAREBUFFER_USAGE_CPU_READ_MASK)) return nullptr;
+    int32_t rowStride = 0, pixelStride = 0;
+    if (AImage_getPlaneRowStride(image, 0, &rowStride) != AMEDIA_OK ||
+        AImage_getPlanePixelStride(image, 0, &pixelStride) != AMEDIA_OK ||
+        rowStride != int32_t(kRowBytes) || pixelStride != 2) return nullptr;
+    Slot& slot = slots_[slotIndex];
+    if (!slot.buffer) allocateBuffer(slot);
+    const int fence = acquireFenceFd >= 0 ? dup(acquireFenceFd) : -1;
+    if (acquireFenceFd >= 0 && fence < 0) return nullptr;
+    void* address = nullptr;
+    const int status = AHardwareBuffer_lock(ahb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, fence, nullptr, &address);
+    if (status != 0) return nullptr;
+    if (!address) {
+        if (AHardwareBuffer_unlock(ahb, nullptr) != 0)
+            throw std::runtime_error("X14U_ISZ5 CPU unlock failed");
+        return nullptr;
+    }
+    const auto* bytes = static_cast<const uint8_t*>(address);
+    const auto evidence = inspect([&](size_t i) { return bytes + size_t(kRows[i]) * kRowBytes; });
+    if (evidence.plausible)
+        std::memcpy(slot.mapped, bytes, size_t(width_) * height_ * 2u);
+    // Synchronous release: don't return camera memory while the CPU still owns it.
+    if (AHardwareBuffer_unlock(ahb, nullptr) != 0)
+        throw std::runtime_error("X14U_ISZ5 CPU unlock failed");
+    if (evidence.rejected) {
+        isz5Rejected_ = true;
+        report = isz5EvidenceLine(evidence, "CPU");
+        return nullptr;
+    }
+    if (!evidence.plausible) return nullptr;
+    if (!isz5ProbeDone_) report = isz5EvidenceLine(evidence, "CPU");
+    isz5ProbeDone_ = true;
+    slot.raw.ahb = ahb;
+    slot.raw.desc = desc;
+    slot.raw.desc.width = width_; slot.raw.desc.height = height_; slot.raw.desc.stride = width_;
+    slot.raw.rowStrideBytes = width_ * 2u;
+    applyRemosaic(slot.raw, false);
+    slot.raw.unpackSlot = slotIndex;
+    slot.raw.importBufferAvailable = slot.raw.remosaicker == nullptr;
+    return &slot.raw;
+}
+
+std::string RawCpuUploadPool::takeIsz5ProbeReport(uint32_t slotIndex) {
+    using namespace rawrcam::imaging::isz5;
+    if (slotIndex >= slots_.size()) return {};
+    auto& slot = slots_[slotIndex];
+    if (!slot.isz5ProbePending || !slot.mapped) return {};
+    slot.isz5ProbePending = false;
+    isz5ProbeArmed_ = false;
+    const auto* bytes = static_cast<const uint8_t*>(slot.mapped);
+    // If a recorded command was never submitted, the sentinel remains.
+    if (bytes[0] == 255 && bytes[1] == 255 &&
+        bytes[kRowBytes] == 255 && bytes[kRowBytes + 1] == 255 &&
+        bytes[3u*kRowBytes] == 255 && bytes[3u*kRowBytes + 1] == 255)
+        return "X14U_ISZ5_LAYOUT_EVIDENCE path=GPU verdict=readback_not_executed";
+    const auto evidence = inspect([&](size_t i) { return bytes + i * kRowBytes; });
+    isz5Rejected_ = isz5Rejected_ || evidence.rejected;
+    isz5ProbeDone_ = true; // bounded to one completed GPU readback per configuration
+    return isz5EvidenceLine(evidence, "GPU");
 }
 
 rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuUnpack(uint32_t slotIndex,
@@ -358,7 +445,9 @@ rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex,
     if (compactIsz5) {
         if (width_ != 4096u || height_ != 3072u ||
             camera.desc.width != 8192u || camera.desc.height != 6144u ||
-            camera.rowStrideBytes < 8192u) {
+            camera.desc.stride != 8192u || camera.rowStrideBytes != 16384u ||
+            camera.desc.format != 0x20u || camera.desc.layers != 1u ||
+            camera.importBufferBytes < VkDeviceSize(8192u) * 6144u * 2u) {
             throw std::runtime_error("X14U ISZ5 compact: unexpected source/destination geometry");
         }
     } else if (camera.desc.width != width_ || camera.desc.height != height_) {
@@ -375,6 +464,7 @@ rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex,
         // of the large allocation. Build a small owned R16 image for preview.
         raw.desc.width = width_;
         raw.desc.height = height_;
+        raw.desc.stride = width_;
     }
     raw.image = slot.image.image;
     raw.memory = slot.image.memory;
@@ -387,6 +477,32 @@ rawrcam::vulkan::ImportedRaw& RawCpuUploadPool::gpuCopy(uint32_t slotIndex,
     raw.unpackSource = camera.importBuffer;
     raw.unpackSlot = slotIndex;
     applyRemosaic(raw, false);
+    if (compactIsz5 && !isz5ProbeDone_ && !isz5ProbeArmed_) {
+        using namespace rawrcam::imaging::isz5;
+        if (!slot.buffer) allocateBuffer(slot);
+        // Reuse the retired slot's host-visible coherent upload buffer as readback.
+        // Only 52 physical rows are copied, not the entire 100 MB allocation.
+        constexpr size_t sampleBytes = kRows.size() * kRowBytes;
+        std::memset(slot.mapped, 0xff, sampleBytes);
+        const VkBuffer source = camera.importBuffer, destination = slot.buffer;
+        raw.afterUnpack = [this, slotIndex, source, destination](VkCommandBuffer command) {
+            using namespace rawrcam::imaging::isz5;
+            auto& target = slots_[slotIndex];
+            if (target.isz5ProbePending || isz5ProbeArmed_ || isz5ProbeDone_) return;
+            std::array<VkBufferCopy, kRows.size()> regions{};
+            for (size_t i = 0; i < regions.size(); ++i)
+                regions[i] = {VkDeviceSize(kRows[i]) * kRowBytes, VkDeviceSize(i) * kRowBytes, kRowBytes};
+            vkCmdCopyBuffer(command, source, destination, uint32_t(regions.size()), regions.data());
+            VkMemoryBarrier host{};
+            host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                                 1, &host, 0, nullptr, 0, nullptr);
+            target.isz5ProbePending = true;
+            isz5ProbeArmed_ = true;
+        };
+    }
     return raw;
 }
 
@@ -446,6 +562,7 @@ void acquireRawInputImage(VkCommandBuffer command, const rawrcam::vulkan::Import
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {raw.desc.width, raw.desc.height, 1};
             vkCmdCopyBufferToImage(command, raw.unpackSource, raw.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            if (raw.afterUnpack) raw.afterUnpack(command);
             VkImageMemoryBarrier toRead = toWrite;
             toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             toRead.dstAccessMask = dstAccess;

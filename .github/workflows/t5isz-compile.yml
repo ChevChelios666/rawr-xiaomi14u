@@ -25,6 +25,10 @@ jobs:
     steps:
       - name: Checkout experimental branch
         uses: actions/checkout@v4
+      - name: Verify ModeCam-derived compact layout on synthetic host samples
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Iapp/src/main/cpp tests/native/t5isz_packed_layout_test.cpp -o /tmp/t5isz-layout-test
+          /tmp/t5isz-layout-test
       - name: JDK 17
         uses: actions/setup-java@v4
         with:

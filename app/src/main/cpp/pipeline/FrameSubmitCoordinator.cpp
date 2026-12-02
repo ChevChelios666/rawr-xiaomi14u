@@ -104,6 +104,7 @@ void FrameSubmitCoordinator::configure(const FrameSubmitConfiguration& config) {
     cpuUpload_.configure(config_.rawWidth, config_.rawHeight);
     cpuUpload_.configureRemosaic(config_.cfaBlock, config_.cfa, config_.cfaQuality);
     cpuIngressActive_.store(false, std::memory_order_relaxed);
+    isz5CompactLogged_ = false;
     raw16GpuCopyDeferredLogged_ = false;
     pipelineAuditMetadataCount_ = 0;
     capturePort_.configureMultiframe(config_.rawWidth, config_.rawHeight, config_.cfa);
@@ -374,13 +375,26 @@ rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitPara
         // using the GPU buffer-copy path. Do not reinterpret it as 8192 Bayer.
         if (format != rawrcam::geometry::RawPixelFormat::Raw16)
             throw std::runtime_error("X14U_ISZ5_COMPACT expected RAW16 frame");
+        std::string report;
+        auto* cpu = cpuUpload_.tryIsz5Cpu(slotIndex, params.lease->image(), params.ahb,
+                                         params.acquireFenceFd, report);
+        if (!report.empty()) lifecyclePort_.postDiagnostic(report);
+        if (cpuUpload_.isz5Rejected())
+            throw std::runtime_error("X14U_ISZ5 noncompact buffer; preview rejected");
+        if (cpu) {
+            if (!isz5CompactLogged_) {
+                isz5CompactLogged_ = true;
+                lifecyclePort_.postDiagnostic("X14U_ISZ5_COMPACT_COPY path=CPU source=8192x6144 dest=4096x3072 preview_only=1");
+            }
+            return *cpu;
+        }
         const auto& camera = resources_.importer()->importRaw16Buffer(params.ahb, 8192u, 6144u);
         auto& raw = cpuUpload_.gpuCopy(slotIndex, camera, true);
         if (!isz5CompactLogged_) {
             isz5CompactLogged_ = true;
             lifecyclePort_.postDiagnostic("X14U_ISZ5_COMPACT_COPY source=8192x6144 "
                                           "bufferRowLength=4096 dest=4096x3072 "
-                                          "path=GPU_COPY preview_only=1");
+                                          "path=GPU_COPY layout=UNVERIFIED_UNTIL_READBACK preview_only=1");
         }
         return raw;
     }
@@ -1148,6 +1162,7 @@ bool FrameSubmitCoordinator::submitAhb(uint64_t timestampNs, rawrcam::imaging::R
     bool queueSubmitted = false;
     try {
         releaseCompletedSlots(false);
+        if (config_.isz5CompactPreview && cpuUpload_.isz5Rejected()) return false;
         auto* slot = frameSlots_.findAvailable(&slotIndex);
         if (!slot) {
             trace.record(rawrcam::diagnostics::RuntimeTraceStage::SlotUnavailable, timestampNs, metadata.frameOrdinal);
@@ -1246,6 +1261,10 @@ void FrameSubmitCoordinator::retireSlot(uint32_t slotIndex, pipeline::FrameSlot&
                                          resources_.preview() ? resources_.preview()->cachedDescriptorSetCount() : 0,
                                          diagnosticsPort_.overlayNeedsRawState());
     diagnosticsPort_.integrityComplete(slotIndex);
+    if (config_.isz5CompactPreview) {
+        const auto report = cpuUpload_.takeIsz5ProbeReport(slotIndex);
+        if (!report.empty()) lifecyclePort_.postDiagnostic(report);
+    }
     capturePort_.retireMultiframeFrame(slot.timestampNs);
     trace.record(rawrcam::diagnostics::RuntimeTraceStage::ScopesBegin, slot.timestampNs, frameOrdinal,
                  static_cast<int32_t>(slotIndex));

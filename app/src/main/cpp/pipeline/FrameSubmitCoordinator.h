@@ -99,6 +99,7 @@ class FrameSubmitCoordinator final {
     void shutdownDeviceResources() noexcept;
     void clearPairing() noexcept;
     void setIsz5CompactPreview(bool enabled) noexcept { config_.isz5CompactPreview = enabled; }
+    bool isz5CompactPreview() const noexcept { return config_.isz5CompactPreview; }
 
     void setDisplayRotationDegrees(int value) noexcept { displayRotationDegrees_ = value; }
     void setPresentationPaused(bool value) noexcept { presentationPaused_ = value; }
